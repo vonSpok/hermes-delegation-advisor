@@ -6,6 +6,8 @@ from threading import Lock
 from time import monotonic
 from hashlib import blake2s
 
+GUARD_VERSION = '3.3.0'
+
 
 def token(value):
     if not isinstance(value,str) or not re.fullmatch(r'[A-Za-z0-9_.:-]{1,80}',value):
@@ -107,8 +109,14 @@ class Observer:
                 if bucket in ('pending','active'):
                     continue
                 del table[k]
-        state['uncertain']=float('inf') if state.get('overflow') or any(t<=now for t,_ in state['pending'].values()) else state.get('other_uncertain',0)
+        state['uncertain'] = self.uncertain_until(state, now)
         return state
+
+    @staticmethod
+    def uncertain_until(state, now):
+        if state.get('overflow') or any(t <= now for t,_ in state['pending'].values()):
+            return float('inf')
+        return state.get('other_uncertain', 0)
 
     @staticmethod
     def save(state, bucket, key, value):
@@ -239,7 +247,7 @@ class Observer:
         else:
             state['other_uncertain']=state['uncertain']=now+600
 
-    def evaluate(self, state, refs, now, preview=False, blockers=None):
+    def evaluate(self, state, refs, now, preview=False, blockers=None, automatic=False):
         rev, plan = state.get('plan', (None, {}))
         seen, busy, claims, issues = set(), set(), [], []
         earlier_ready = []
@@ -308,8 +316,10 @@ class Observer:
                 issues.append((i,'UNKNOWN'))
             elif key in inherited or any(inputs[k][0]!='completed' or k in seen for k in after):
                 issues.append((i,'INPUT'))
-            if preview and not (issues and issues[-1][0] == i) and runtime.disposition(state,key,now) == 'verify':
-                issues.append((i, 'VERIFY'))
+            if preview and not (issues and issues[-1][0] == i):
+                disposition = runtime.disposition(state,key,now)
+                if disposition == 'verify' or (automatic and disposition in ('recheck','reconcile')):
+                    issues.append((i, disposition.upper()))
             if preview and issues and issues[-1][0]==i:
                 if blockers is not None:
                     # One pair per earlier ready task, even for multiple shared keys.
@@ -322,6 +332,53 @@ class Observer:
             busy.update(locks)
             claims.append((ref, locks))
         return issues, claims
+
+    def todo_advice(self, session_id, result):
+        """Read the finished snapshot; never ingest, reserve or acknowledge a retry here."""
+        from .analysis import fingerprint
+        from .review import wave_strategy
+
+        if not isinstance(session_id, str) or not session_id or 'delegation_advice' in result:
+            return None
+        rows, rev = result.get('todos'), result.get('revision')
+        if type(rev) is not int or not isinstance(rows,list) or len(rows)>512:
+            return None
+        ids = []
+        marked = False
+        for row in rows:
+            if not isinstance(row,dict) or header(row.get('content')).partition(' ')[0] not in ('DELEGATE','L4'):
+                continue
+            marked = True
+            if row.get('status') == 'pending':
+                ids.append(row['id'])
+        if not marked:
+            return None
+        with self.lock:
+            now = monotonic()
+            state = self.sessions.get(session_id, {})
+            data = state.get('analysis', {})
+            if (now >= state.get('expires', 0) or rev != data.get('rev') or
+                    rev != state.get('plan', (None,))[0] or data.get('digest') != fingerprint(rows)):
+                return None
+            # Re-evaluate live ownership; a duplicate transform is not a cached grant.
+            state = dict(state, uncertain=self.uncertain_until(state, now))
+            first = ids[:64]
+            keys = list(map(token, first))
+            issues, _ = self.evaluate(state, [(rev,key) for key in keys], now, preview=True, automatic=True)
+            skipped = {i for i,_ in issues}
+            types = {row['id']: row.get('type') for row in data.get('rows', ())}
+            advice = dict(
+                ready=[f'DELEGATE {rev} {name}' for i,name in enumerate(first) if i not in skipped],
+                issues=[dict(id=first[i],code=code) for i,code in issues],
+                deferred=len(ids)-len(first),
+                strategy=wave_strategy(issues, [types.get(name) for name in first], len(ids)>len(first)),
+            )
+            locks = {}
+            runtime.explain_locks(state, keys, issues, locks)
+            if locks.get('locks'):
+                advice['locks'] = [dict(id=first[item['index']], owner=item['owner'], source=item['source'])
+                                   for item in locks['locks']]
+            return advice
 
     def preview(self, args, session_id=None, parent_agent=None, **kwargs):
         """Read-only suggestion; session identity comes from Hermes, never tool args."""
@@ -338,7 +395,7 @@ class Observer:
                 raise ValueError
             keys = [token(i) for i in ids]
             details = {'blockers': []} if explain and ids else {}
-            if self.minimal:details['guard_version']='3.2.0'
+            if self.minimal:details['guard_version']=GUARD_VERSION
             with self.lock:
                 now = monotonic()
                 if session_id not in self.sessions:
@@ -478,6 +535,7 @@ class Observer:
             return None
 
 from hermes_sdk import Plugin, ToolCall, tool, subagent
+from hermes_sdk.hooks import ReplaceResult
 from collections.abc import Mapping
 from typing import Annotated
 from pydantic import Field
@@ -485,12 +543,15 @@ from .review import before as strategy, retest as review_fix, RETEST
 
 plugin = Plugin()
 plugin.system_prompt_section('delegation.advice', (
-    'Before dispatch, save pending todo_list items. Start content with DELEGATE w=src/file.py a=A,B '
-    '(w: exact exclusive keys, a: prerequisite IDs, omit unused fields); put the brief below. '
-    'Wait, then call check_delegation once per wave. Copy only current ready headers to the start of goals. '
-    'Fix UNKNOWN before retry. Use ids=[] to review owners before reassignment. For finite Bash jobs '
-    'specify process_slots and use a background marker on line one, background=true and notify=true. '
-    'Observe process exit using process_manage, verify outputs, and update todos. Preserve permissions and QA.'))
+    'Before splitting, choose direct for quick/coupled work, batch for mechanical calls, team for independent '
+    'owned work, or waves for dependencies/shared resources. Compare time to accepted output including handoff, '
+    'integration and QA. For delegated todos use first line DELEGATE w=src/file.py a=A,B '
+    '(exact exclusive keys; prerequisite IDs; omit unused fields), then the brief. In todo_list use '
+    'delegation_advice: copy only current ready headers to goals within known capacity; resolve LOCK/INPUT/UNKNOWN '
+    'before retry. This is not permission or reservation. Use check_delegation for missing/stale advice, '
+    'explicit retry or process_slots; ids=[] shows owners/recent warnings. For finite Bash jobs use the marker '
+    'first, background=true and notify=true; '
+    'confirm exit via process_manage, verify outputs and update todos. Preserve permissions and independent QA.'))
 
 @plugin.setup
 def setup(ctx):
@@ -524,6 +585,27 @@ def finished(ctx, event):
     observe_tool(event, 'post_tool_call')
 
 
+@plugin.on(tool.transform_result)
+def transform_todo_result(ctx, event):
+    if event.tool_name != 'todo_list' or event.status != 'ok':
+        return None
+    try:
+        raw = event.result
+        if isinstance(raw, str):
+            if len(raw) > 262144:
+                return None
+            raw = json.loads(raw)
+        else:
+            raw = plain(raw)
+        if not isinstance(raw,dict) or 'error' in raw or raw.get('success') is False:
+            return None
+        advice = observer.todo_advice(event.session_id, raw)
+        if advice is not None:
+            return ReplaceResult(json.dumps(dict(raw, delegation_advice=advice), ensure_ascii=False))
+    except Exception:
+        return None  # The native result remains usable independently of advice.
+
+
 @plugin.on(subagent.started)
 def child_requested(ctx, event):
     observer.handle('subagent_start', parent_session_id=event.parent_session_id,
@@ -546,7 +628,7 @@ def check_delegation(
     explain: Annotated[bool, Field(description='Include blocker indices for conflicts.')]=False,
     process_slots: Annotated[int | None, Field(description='For finite background Bash only: free process slots, 0–64. Use background markers, then poll or wait for exit.')]=None,
 ):
-    """Before delegate_task: save a pending todo_list item A starting with DELEGATE w=src/a.py a=B (a: prerequisite IDs, omit if none), wait, then call {"ids":["A"]}. Copy fresh ready headers into goals; never launch absent IDs. Refresh todo_list on NO_PLAN; fix UNKNOWN via recovery. Neither a reservation nor permission."""
+    """Manually check a delegation wave when todo_list advice is absent or stale, for explicit retry, or to check owners or background slots. Save marked pending todos first; use {"ids":["A"]} for task A. Copy only fresh ready headers to goals. Refresh on NO_PLAN; resolve UNKNOWN via recovery. Not a reservation or permission."""
     args = dict(ids=ids,max_ready=max_ready,explain=explain)
     if process_slots is not None:
         args['process_slots']=process_slots

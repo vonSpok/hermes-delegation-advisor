@@ -1,34 +1,61 @@
-# Delegation Advisor 3.2.0
+# Delegation Advisor 3.3.0
 
-A session-local planning aid for Hermes Agent 1.1.0 or later. It identifies overlapping writes, missing inputs and observed owners before you send work. It does not dispatch, authorize or prevent anything. No skill or companion plugin is required.
+A session-local planning aid for Hermes Agent. It adds ready goal headers, ownership and input conflicts, and an execution suggestion to the same successful `todo_list` response. It is advisory: it does not dispatch, authorize, reserve or block work. No companion plugin or skill is required.
 
 ## Installation
 
-Review the source at a trusted revision. Place the repository contents directly in `$HERMES_HOME/plugins/delegation_advisor/` for the intended profile. Enable with `hermes -p NAME plugins enable delegation_advisor`, check `hermes -p NAME plugins list`, then open a fresh session. The profile must allow the relevant tools. To roll back, finish outstanding work, disable with `hermes -p NAME plugins disable delegation_advisor`, move the directory outside `plugins`, restore the previous directory if needed and re-enable.
+Use Hermes Agent 1.1.0 or later with the public SDK's `tool.transform_result` hook delivered for inline `todo_list` calls. Review the source at a trusted revision, place the repository contents in `$HERMES_HOME/plugins/delegation_advisor/`, and run `hermes -p NAME plugins enable delegation_advisor`. Check with `hermes -p NAME plugins list`, then open a fresh session. The profile must allow the relevant tools. To roll back, finish outstanding work, disable with `hermes -p NAME plugins disable delegation_advisor`, and move the directory outside `plugins` before restoring a prior version.
+
+## Choose a strategy before splitting
+
+- **Direct** for quick or tightly coupled work.
+- **Batch** equivalent mechanical tool calls instead of briefing separate workers.
+- **Team** for independent work with clear ownership and acceptance checks.
+- **Waves** when dependencies or shared resources require an order. Reassess after each relevant change.
+
+Compare time to an accepted result, including briefing, coordination, integration and QA. Preserve required independent QA and permissions. The plugin teaches this rule in its session prompt; calling `analyze_plan` is optional. The result's `strategy` is a structural hint, not an estimate of capacity, duration or benefit. Multiple compatible items explicitly marked `type=mechanical` suggest `batch`; otherwise multiple compatible items suggest `team`. Blocked or deferred items suggest `waves`, while no or one compatible candidate normally suggests `direct`.
 
 ## Example
 
-Save these items with `todo_list` in the same session. Wait for the result before asking `check_delegation` with `{"ids":["A","B","C"],"explain":true}`.
+Save the following with `todo_list`:
 
 ```json
 {"todos":[{"id":"A","content":"DELEGATE w=mod.py\nImplement","status":"pending"},{"id":"B","content":"DELEGATE w=mod.py\nUpdate","status":"pending"},{"id":"C","content":"DELEGATE a=A\nTest","status":"pending"}]}
 ```
 
-At revision 1, only `DELEGATE 1 A` is ready. B conflicts (`LOCK`) and C depends on A (`INPUT`). Issues use zero-based indices. Write keys must match exactly, not by directory prefix. Use comma-separated IDs after `a=` and keys after `w=`; omit empty fields. A read-only task without prerequisites may use just `DELEGATE`. Copy a fresh ready line to the beginning of the delegated goal and put the brief below it. Recheck after edits. Resolve `UNKNOWN` using the recovery hints; refresh the plan on `NO_PLAN`. A completed child needs verification, not automatic acceptance. Inspect `{"ids":[]}` before reassigning.
+At revision `1`, the same response includes this top-level `delegation_advice` object alongside the unchanged `todos`, `revision` and `summary`:
 
-For finite Bash processes only, supply `process_slots`. Use the returned marker as the first command line with `background=true, notify=true`. Use `process_manage` poll or wait with the **full** session ID. Only an observed matching exit can lead to verification; inspect the result, then update the same todo with unchanged locks and inputs in a newer revision. Cancel failed attempts explicitly; cancellation never satisfies an input. If events are missing, reconcile manually before reuse.
+```json
+{
+  "ready": ["DELEGATE 1 A"],
+  "issues": [{"id":"B","code":"LOCK"}, {"id":"C","code":"INPUT"}],
+  "deferred": 0,
+  "strategy": {"choice":"waves", "reason":"Resolve blocked work, then reassess only the next wave."},
+  "locks": [{"id":"B","owner":"A","source":"batch"}]
+}
+```
 
-Use `analyze_plan` with `{"before":"independent"}` to compare a team against direct work, or `{"retest":{"defect":"db","old":"v1","new":"v2","negative":"bad","positive":"good","author":"a","reviewer":"b","prior":"r1","report":"r2"}}` to plan independent verification. Check identities, versions and results yourself. Both tools are advisory.
+`LOCK` identifies an overlapping resource; `source: batch` names an earlier recommendation in this response, not a running owner. `INPUT` means a prerequisite is not satisfied. `UNKNOWN` calls for correcting the plan or reconciling ownership. Ready lines are evaluated for up to 64 pending marked items in todo order; `deferred` counts items beyond that window. A read of a current marked plan can also return advice. Unmarked or failed responses are unchanged. The plugin omits advice if it cannot match the result to the current observed snapshot.
+
+Put the `DELEGATE` marker on line one. Use comma-separated exact resource keys after `w=` (not directory prefixes) and prerequisite todo IDs after `a=`. Omit unused fields; a read-only task without prerequisites may use just `DELEGATE`. Before dispatch, copy only current ready headers into goal line one, put the brief below, and stay within known free slots. A todo edit, owner change, or dispatch can make a previous wave stale. Observe completed work and verify the result before marking its todo complete.
+
+## Manual checks
+
+Use `check_delegation` when automatic advice is absent or stale, when you need to select specific IDs, or for diagnostics and explicit retries. For example, `{"ids":["A","B","C"],"explain":true}` returns the manual format with zero-based issue indices. Use `{"ids":[]}` for owner/reconciliation information before reassigning. Resolve recovery hints on `UNKNOWN` and refresh the plan on `NO_PLAN`. An automatic preview never acknowledges a failed attempt for retry; inspect the failure and request a manual check before retrying. A successful child result still needs verification (`VERIFY`).
+
+For finite Bash processes only, supply `process_slots`. Use the returned marker as command line one with `background=true, notify=true`. Use `process_manage` poll or wait with the **full** session ID. Only an observed matching exit can lead to verification. Inspect the result, then update the same todo in a newer revision without changing its locks or inputs. Cancel failed background attempts explicitly; cancellation never satisfies a prerequisite. Reconcile missing events before reuse.
+
+`analyze_plan` remains available for optional work-shape comparisons and independent retest planning. For example, `{"retest":{"defect":"db","old":"v1","new":"v2","negative":"bad","positive":"good","author":"a","reviewer":"b","prior":"r1","report":"r2"}}` produces a checklist, not clearance.
 
 ## Privacy and limits
 
-The public SDK build adds a `delegation.advice` prompt section and observes tool starts/results and child lifecycle events. It processes todo metadata, goal headers, background markers, process and child IDs, and status in memory. There is no file or database access by the plugin, no network, telemetry, credentials, subprocess launch or permission change. Hermes and the model provider may retain tool inputs and outputs. Keep sensitive data out of plans and identifiers.
+The plugin declares one static `delegation.advice` prompt section and observes tool starts, completions and child lifecycle events. The SDK transform enriches only the current tool response, after the `tool.finished` observation; the native todo store, earlier messages, permissions and core code are untouched. Todo metadata, goal headers, process and child IDs, and status are processed in memory. The plugin does not read files or databases, send network requests or telemetry, access credentials, or launch processes. Hermes and the model provider may retain tool inputs and outputs. Keep sensitive data out of plans and identifiers.
 
-This edition exposes the guard and the two analysis options above, not legacy modes, cascade forecasts, cross-session calibration, result rewriting or private process/configuration APIs. Supply `max_ready` from known free slots; the plugin cannot discover remaining capacity. Only observed events in this process count. Plan freshness is ten minutes; cache eviction, missing events or a reload can lose context. A fresh plan is not proof that prior work stopped. Verify actual ownership externally. This is not a distributed lock.
+This is not a distributed lock. Only observed events within a registration count; snapshots expire after ten minutes and size limits, eviction, missing events or reloads can make advice unavailable. A fresh plan does not prove an old worker stopped. Other result transforms may take precedence on hosts that apply only the first replacement. The fallback is the manual check, not a core modification.
 
 ## Verification
 
-With the Hermes SDK available, run `python -B -m unittest discover -s tests -v` in the repository root. Run `hermes plugins manifest . --check` and `hermes plugins validate . --require-sdk` before use.
+With the Hermes SDK available, run `python -B -m unittest discover -s tests -v` in this repository. Generate or verify declarations with `hermes plugins manifest .` and `hermes plugins manifest . --check`, then run `hermes plugins validate . --require-sdk` (no dependency installation is needed).
 
 ## License
 

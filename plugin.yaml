@@ -1,5 +1,5 @@
 name: delegation_advisor
-version: "3.2.0"
+version: "3.3.0"
 author: vonSpok
 repository: https://github.com/vonSpok/hermes-delegation-advisor
 requires_hermes: ">=1.1.0"
@@ -12,3 +12,4 @@ provides_hooks:
   - post_tool_call
   - subagent_start
   - subagent_stop
+  - transform_tool_result

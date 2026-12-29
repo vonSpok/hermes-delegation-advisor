@@ -1,3 +1,13 @@
+def wave_strategy(issues, types, deferred):
+    if issues or deferred:
+        return dict(choice='waves', reason='Resolve blocked work, then reassess only the next wave.')
+    if len(types) < 2:
+        return dict(choice='direct', reason='Prefer direct work unless an independent owner or QA is required.')
+    if all(kind=='mechanical' for kind in types):
+        return dict(choice='batch', reason='Prefer batching equivalent tool calls over separate handoffs.')
+    return dict(choice='team', reason='Compare parallel work with direct work including handoff, integration and QA.')
+
+
 def before(shape):
     choices={'coupled':'direct','mechanical':'batch_tools','independent':'compare_team'}
     if not isinstance(shape,str) or shape not in choices:raise ValueError('unknown work shape')

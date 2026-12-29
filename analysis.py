@@ -58,22 +58,26 @@ def project(result):
         if 'context' in n:n['context']=token(n['context']).hex()
     return rows,issues
 
-def capture(state,result,now,original=None):
+def fingerprint(todos):
     from hashlib import sha256
+    return sha256(json.dumps(todos,sort_keys=True).encode()).digest()
+
+
+def capture(state,result,now,original=None):
     raw=result if isinstance(result,str) else json.dumps(result)
     if len(raw)>262144: raise ValueError
     obj=json.loads(raw)
     source=json.loads(original) if isinstance(original,str) else original
-    fingerprint=sha256(json.dumps((source or obj)['todos'],sort_keys=True).encode()).digest()
+    digest=fingerprint((source or obj)['todos'])
     prev=state.get('analysis',{})
     rev=state['revision']
     state.pop('analysis',None)
     if prev.get('rev')==rev:
-        if prev.get('digest')!=fingerprint:
+        if prev.get('digest')!=digest:
             state['analysis']=dict(rev=rev,error='AMBIGUOUS')
         else:state['analysis']=prev
         return
-    data=state['analysis']=dict(rev=rev,digest=fingerprint,error='INVALID')
+    data=state['analysis']=dict(rev=rev,digest=digest,error='INVALID')
     rows,issues=project(obj)
     ids={n['id'] for n in rows}
     missing={n['id']:sorted(set(n['after']+([n['parent']] if n['parent'] else []))-ids) for n in rows}
