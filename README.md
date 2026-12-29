@@ -4,7 +4,7 @@ A session-local planning aid for Hermes Agent 1.1.0 or later. It identifies over
 
 ## Installation
 
-Review the source at a trusted revision. Place the repository contents directly in `$HERMES_HOME/plugins/delegation_advisor/` for the intended profile. Enable with `hermes -p NAME plugins enable delegation_advisor`, check `hermes -p NAME plugins list`, then open a fresh session. The profile must allow the relevant tools. To roll back, finish outstanding work, disable with `hermes -p NAME plugins disable delegation_advisor`, move the directory outside `plugins`, restore the previous directory if needed and re-enable. No license is supplied.
+Review the source at a trusted revision. Place the repository contents directly in `$HERMES_HOME/plugins/delegation_advisor/` for the intended profile. Enable with `hermes -p NAME plugins enable delegation_advisor`, check `hermes -p NAME plugins list`, then open a fresh session. The profile must allow the relevant tools. To roll back, finish outstanding work, disable with `hermes -p NAME plugins disable delegation_advisor`, move the directory outside `plugins`, restore the previous directory if needed and re-enable.
 
 ## Example
 
@@ -29,3 +29,7 @@ This edition exposes the guard and the two analysis options above, not legacy mo
 ## Verification
 
 With the Hermes SDK available, run `python -B -m unittest discover -s tests -v` in the repository root. Run `hermes plugins manifest . --check` and `hermes plugins validate . --require-sdk` before use.
+
+## License
+
+[MIT](LICENSE) © 2026 vonSpok.
