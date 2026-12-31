@@ -6,7 +6,7 @@ from threading import Lock
 from time import monotonic
 from hashlib import blake2s
 
-GUARD_VERSION = '3.4.0'
+GUARD_VERSION = '3.5.0'
 
 
 def token(value):
@@ -514,6 +514,11 @@ class Observer:
                         for x in args.get('tasks',[args])[:64]]
                 issues, claims = self.evaluate(state,refs,now)
                 for i,ref in enumerate(refs):
+                    if ref is None:
+                        item = args.get('tasks', [args])[i]
+                        goal = item.get('goal') if isinstance(item, dict) else None
+                        if header(goal).startswith(('DELEGATE ', 'L4 ')):
+                            issues.append((i, 'HEADER'))
                     attempt=ref and state.get('attempts',{}).get(ref[1])
                     if attempt and attempt['status']=='recheck' and attempt.get('checked')!=ref[0]:
                         issues.append((i,'RECHECK'))
@@ -545,7 +550,7 @@ plugin = Plugin()
 plugin.system_prompt_section('delegation.advice', (
     'Compare turns incl. handoff and QA. Before delegate_task mark pending '
     'todo_list rows on line 1: DELEGATE w=path a=A,B (exclusive keys; prerequisite IDs; omit unused). '
-    'Copy only current delegation_advice.ready headers to goals within capacity. Not permission/reservation. '
+    'Copy each current delegation_advice.ready header alone on goal line 1; brief below. Check capacity. Not permission/reservation. '
     'Stale/missing, retry or process_slots: check_delegation. Finite Bash: marker first, background=true notify=true; '
     'confirm exit via process_manage. Verify outputs; keep independent QA.'))
 

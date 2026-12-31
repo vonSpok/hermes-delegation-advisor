@@ -1,4 +1,6 @@
-# Delegation Advisor 3.4.0
+# Delegation Advisor 3.5.0
+
+Copy each ready header **alone on the first line** of the goal. Start the brief on the next line. Appending prose (including a dash and the brief) invalidates the header. In `check_delegation` with `ids: []`, recent warnings can include `HEADER` alongside `UNKNOWN` for a malformed first line starting with `DELEGATE ` or `L4 `. This diagnostic stores no goal text and does not repair the request, reserve its resources or prove the worker did not start. Reconcile actual ownership before retrying. The warning history is bounded to 32 entries.
 
 The shorter discovery text prioritizes sequential model turns through acceptance, not the number of tools. Parallel calls can share one turn. No extra analysis call is required; all admission, ownership and QA checks are unchanged.
 

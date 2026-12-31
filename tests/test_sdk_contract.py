@@ -22,6 +22,7 @@ class SdkContract(unittest.TestCase):
         prompt = next(s.content for s in plugin.surfaces if s.id == 'delegation.advice')
         for word in ('DELEGATE', 'ready', 'check_delegation', 'QA', 'notify=true', 'Before delegate_task', 'todo_list'):
             self.assertIn(word, prompt)
+        self.assertIn('alone on goal line 1', prompt)
         with self.subTest('system'):
             self.assertLessEqual(len(prompt), 480)
         with self.subTest('tools'):
@@ -57,6 +58,19 @@ class Behavior(unittest.TestCase):
                             session_id=session, turn_id='t', tool_call_id=tool,
                             status=status, result=json.dumps(raw)))
         return [json.loads(result) for result in results if result is not None]
+
+    def test_malformed_goal_is_diagnosed_without_claim(self):
+        self.event('delegate_task', {'tasks':[{'goal':'DELEGATE 1 A — sensitive brief'}]}, start=True)
+        report = self.check()
+        self.assertIn([1, 0, 'UNKNOWN'], report['recent'])
+        self.assertIn([1, 0, 'HEADER'], report['recent'])
+        self.assertNotIn('sensitive', json.dumps(report))
+        self.assertEqual(self.check('A')['ready'], ['DELEGATE 1 A'])
+        self.seed(2)
+        self.fire('on_tool_start', dict(tool_name='delegate_task', session_id='one', turn_id='t',
+             tool_call_id='next', args={'tasks':[{'goal':'DELEGATE 2 B\r\nInspect'}]}))
+        self.assertNotIn([2, 0, 'HEADER'], self.check()['recent'])
+        self.assertFalse(self.check('A')['ready'])
 
     def test_todo_result_contains_fresh_wave_without_changing_core_fields(self):
         rows = [dict(id=k, content=v, status='pending') for k,v in [
