@@ -1,4 +1,6 @@
-# Delegation Advisor 3.3.0
+# Delegation Advisor 3.4.0
+
+The shorter discovery text prioritizes sequential model turns through acceptance, not the number of tools. Parallel calls can share one turn. No extra analysis call is required; all admission, ownership and QA checks are unchanged.
 
 A session-local planning aid for Hermes Agent. It adds ready goal headers, ownership and input conflicts, and an execution suggestion to the same successful `todo_list` response. It is advisory: it does not dispatch, authorize, reserve or block work. No companion plugin or skill is required.
 

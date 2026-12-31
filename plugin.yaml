@@ -1,5 +1,5 @@
 name: delegation_advisor
-version: "3.3.0"
+version: "3.4.0"
 author: vonSpok
 repository: https://github.com/vonSpok/hermes-delegation-advisor
 requires_hermes: ">=1.1.0"

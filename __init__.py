@@ -6,7 +6,7 @@ from threading import Lock
 from time import monotonic
 from hashlib import blake2s
 
-GUARD_VERSION = '3.3.0'
+GUARD_VERSION = '3.4.0'
 
 
 def token(value):
@@ -543,15 +543,11 @@ from .review import before as strategy, retest as review_fix, RETEST
 
 plugin = Plugin()
 plugin.system_prompt_section('delegation.advice', (
-    'Before splitting, choose direct for quick/coupled work, batch for mechanical calls, team for independent '
-    'owned work, or waves for dependencies/shared resources. Compare time to accepted output including handoff, '
-    'integration and QA. For delegated todos use first line DELEGATE w=src/file.py a=A,B '
-    '(exact exclusive keys; prerequisite IDs; omit unused fields), then the brief. In todo_list use '
-    'delegation_advice: copy only current ready headers to goals within known capacity; resolve LOCK/INPUT/UNKNOWN '
-    'before retry. This is not permission or reservation. Use check_delegation for missing/stale advice, '
-    'explicit retry or process_slots; ids=[] shows owners/recent warnings. For finite Bash jobs use the marker '
-    'first, background=true and notify=true; '
-    'confirm exit via process_manage, verify outputs and update todos. Preserve permissions and independent QA.'))
+    'Compare turns incl. handoff and QA. Before delegate_task mark pending '
+    'todo_list rows on line 1: DELEGATE w=path a=A,B (exclusive keys; prerequisite IDs; omit unused). '
+    'Copy only current delegation_advice.ready headers to goals within capacity. Not permission/reservation. '
+    'Stale/missing, retry or process_slots: check_delegation. Finite Bash: marker first, background=true notify=true; '
+    'confirm exit via process_manage. Verify outputs; keep independent QA.'))
 
 @plugin.setup
 def setup(ctx):
@@ -623,12 +619,12 @@ def child_finished(ctx, event):
 @plugin.tool(toolset='delegation_advisor')
 def check_delegation(
     call: ToolCall,
-    ids: Annotated[list[str], Field(description='Up to 64 pending IDs in priority order. [] checks owners and recent warnings.')],
-    max_ready: Annotated[int, Field(description='Limit to known available slots, 0–64. Capacity is not inferred.')]=64,
-    explain: Annotated[bool, Field(description='Include blocker indices for conflicts.')]=False,
-    process_slots: Annotated[int | None, Field(description='For finite background Bash only: free process slots, 0–64. Use background markers, then poll or wait for exit.')]=None,
+    ids: Annotated[list[str], Field(description='≤64 pending IDs by priority; [] owners/warnings.')],
+    max_ready: Annotated[int, Field(description='Known free slots, 0–64.')]=64,
+    explain: Annotated[bool, Field(description='Show blocker indices.')]=False,
+    process_slots: Annotated[int | None, Field(description='Free finite Bash slots, 0–64; use markers and verify exit.')]=None,
 ):
-    """Manually check a delegation wave when todo_list advice is absent or stale, for explicit retry, or to check owners or background slots. Save marked pending todos first; use {"ids":["A"]} for task A. Copy only fresh ready headers to goals. Refresh on NO_PLAN; resolve UNKNOWN via recovery. Not a reservation or permission."""
+    """Recheck pending DELEGATE entries saved in todo_list before retry: {"ids":["A"]}. Copy fresh ready headers only. NO_PLAN: refresh; UNKNOWN: see recovery. No reservation."""
     args = dict(ids=ids,max_ready=max_ready,explain=explain)
     if process_slots is not None:
         args['process_slots']=process_slots
@@ -638,10 +634,10 @@ def check_delegation(
 @plugin.tool(toolset='delegation_advisor')
 def analyze_plan(
     call: ToolCall,
-    before: Annotated[str | None, Field(description='One work shape: coupled, mechanical or independent.')]=None,
-    retest: Annotated[dict | None, Field(description='All nine IDs required: defect; old/new versions; negative/positive cases; author/reviewer; prior/report verdicts. Each pair must differ.',json_schema_extra={'properties':{k:{'type':'string'} for k in RETEST}, 'required':list(RETEST), 'additionalProperties':False})]=None,
+    before: Annotated[str | None, Field(description='coupled, mechanical or independent.')]=None,
+    retest: Annotated[dict | None, Field(description='Nine IDs; versions, cases, roles and verdict pairs must differ.',json_schema_extra={'properties':{k:{'type':'string'} for k in RETEST}, 'required':list(RETEST), 'additionalProperties':False})]=None,
 ):
-    """Compare work strategies before splitting, e.g. {"before":"independent"}, or request a retest checklist. Use exactly one argument. Fix INVALID values and preserve mandatory QA; advice is not clearance."""
+    """Compare strategies ({"before":"independent"}) OR get a retest checklist. Correct INVALID fields. Not clearance."""
     if (before is None)==(retest is None):
         return dict(error='INVALID',reason='Specify either before or retest')
     try:

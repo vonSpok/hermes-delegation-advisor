@@ -17,6 +17,16 @@ spec.loader.exec_module(delegation_advisor)
 
 
 class SdkContract(unittest.TestCase):
+    def test_discovery_budget(self):
+        plugin = delegation_advisor.plugin
+        prompt = next(s.content for s in plugin.surfaces if s.id == 'delegation.advice')
+        for word in ('DELEGATE', 'ready', 'check_delegation', 'QA', 'notify=true', 'Before delegate_task', 'todo_list'):
+            self.assertIn(word, prompt)
+        with self.subTest('system'):
+            self.assertLessEqual(len(prompt), 480)
+        with self.subTest('tools'):
+            self.assertLessEqual(sum(len(json.dumps(t.schema, default=str)) for t in plugin.tools), 1950)
+
     def test_plugin_is_public_sdk_declaration(self):
         self.assertIsInstance(getattr(delegation_advisor, 'plugin', None), Plugin)
         self.assertEqual({t.name for t in delegation_advisor.plugin.tools}, {'check_delegation', 'analyze_plan'})
@@ -167,7 +177,10 @@ class Behavior(unittest.TestCase):
                 rows = [dict(id=str(i), content=h, status='pending') for i,h in enumerate(headers)]
                 raw = dict(todos=rows, revision=rev)
                 self.event('todo_list', {}, raw)
-                self.assertEqual(self.transform(raw)[0]['delegation_advice']['strategy']['choice'], choice)
+                strategy = self.transform(raw)[0]['delegation_advice']['strategy']
+                self.assertEqual(strategy['choice'], choice)
+                if choice in ('batch', 'team'):
+                    self.assertIn('turn', strategy['reason'])
 
     def test_unmarked_todos_keep_native_response(self):
         raw = dict(todos=[dict(id='A',content='PLAN w=x',status='pending')], revision=2)
